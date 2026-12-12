@@ -41,3 +41,15 @@ An internal HR and IT policy knowledge assistant built incrementally as a produc
    .venv\Scripts\python.exe -m pytest
    .venv\Scripts\python.exe -m ruff check .
    ```
+
+## Phase 2 (Document Corpus & Ingestion Pipeline)
+- Synthetic 33-document Acme Corp HR & IT policy corpus (`scripts/generate_docs.py`) in PDF, DOCX, and Markdown across `employee`, `manager`, and `hr_admin` access tiers, including superseded policy versions (`ACME-HR-LEAVE-V1` vs. `ACME-HR-LEAVE-V2`) and an indirect prompt-injection test document (`ACME-IT-ONB-INJ-001`).
+- Format-aware parsers (`app/ingestion/parsers.py`) preserving page numbers, headings, and Markdown-formatted tables.
+- Heading-aware recursive chunker (`app/ingestion/chunker.py`) producing 500–800 token chunks with 10–15% overlap and deterministic SHA-256 chunk IDs.
+- Persistent ChromaDB indexer (`app/ingestion/indexer.py`) using `BAAI/bge-small-en-v1.5` embeddings.
+
+### Generate & Ingest Corpus
+```powershell
+.venv\Scripts\python.exe -m scripts.generate_docs --output data/raw
+.venv\Scripts\python.exe -m scripts.ingest --path data/raw --reset
+```

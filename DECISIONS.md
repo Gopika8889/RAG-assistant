@@ -24,3 +24,22 @@ This document captures key architectural decisions and trade-offs made increment
 ### 5. Audit Log Schema (`audit_logs` table)
 - **Decision:** Create `AuditLog` in Phase 1 with `request_id`, `user_id`, `user_role`, `event_type`, `redacted_query`, `outcome`, `citations_json`, `latency_ms`, and `created_at`.
 - **Rationale:** Auditing is a first-class security requirement, not an afterthought. Storing only `redacted_query` (never raw user prompts or raw PII) enforces Security Principle #3 at the schema level.
+
+
+## Phase 2: Document Corpus, Parsing, Chunking, and ChromaDB Indexing
+
+### 6. Multi-Format Parsing with Table & Page Preservation
+- **Decision:** Use PyMuPDF (`pymupdf` 2.2) with `page.find_tables()`, `python-docx` walking `doc.element.body` in document order, and a section/page-break-aware Markdown parser, normalizing all tables into Markdown pipe tables.
+- **Rationale:** Naive text extraction scrambles multi-column policy tables (such as leave allowances, expense caps, and salary bands) and drops page boundaries needed for verifiable citations. Excluding table bounding boxes from plain text blocks in PyMuPDF prevents duplicate cell fragments.
+
+### 7. Heading-Aware Recursive Chunking with Document Isolation
+- **Decision:** Chunk each document independently via `HeadingAwareRecursiveChunker` (`min_tokens=500`, `target_tokens=650`, `max_tokens=800`, `overlap_tokens=80`), backed by LlamaIndex `SentenceSplitter` and `tiktoken` (`cl100k_base`) with a deterministic lossless offline regex tokenizer fallback.
+- **Rationale:** Never mixing chunks across document boundaries avoids cross-tenant/cross-role metadata leakage. Rebalancing trailing fragments keeps multi-page policy chunks consistently within 500–800 tokens with 10–15% overlap, while the offline fallback guarantees unit tests run without network access to `openaipublic.blob.core.windows.net`.
+
+### 8. Deterministic Chunk IDs & Indirect Injection Flagging at Ingestion
+- **Decision:** Compute `chunk_id = sha256(f"{doc_id}::{chunk_index}::{content}")[:32]`, prune stale ChromaDB IDs not present in the current run, and attach `contains_instruction_like_text` boolean metadata to every chunk.
+- **Rationale:** Deterministic IDs make `scripts.ingest` strictly idempotent (zero duplicate vectors) and automatically clean up deleted or modified documents. Flagging instruction-like text at ingestion preserves the malicious document in the corpus for Phase 4 indirect-injection evaluation while exposing a defense-in-depth signal for retrieval and guardrails.
+
+### 9. Windows Application Control & Dependency Pinning
+- **Decision:** Pin `sqlalchemy>=2.0.30,<2.1.0`, `chromadb==1.5.9`, `sentence-transformers==6.3.0`, `pymupdf==2.2`, `python-docx==1.2.0`, `llama-index-core==0.14.26`, and `tiktoken==0.14.0` in `pyproject.toml`.
+- **Rationale:** Verified all five Phase 2 packages import cleanly without Windows Application Control DLL blocks (unlike SQLAlchemy 2.1's `_cache_key_cy` Cython extension).
