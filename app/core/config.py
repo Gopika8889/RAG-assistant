@@ -39,10 +39,17 @@ class Settings(BaseSettings):
     watsonx_model_id: str = "ibm/granite-3-8b-instruct"
 
     chroma_persist_dir: str = "./data/chroma"
+    chroma_collection_name: str = "acme_policies"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     reranker_model: str = "BAAI/bge-reranker-base"
     retrieval_top_k: int = Field(default=10, ge=1, le=50)
     rerank_top_k: int = Field(default=4, ge=1, le=20)
+    vector_top_k: int = Field(default=20, ge=1, le=100)
+    bm25_top_k: int = Field(default=20, ge=1, le=100)
+    hybrid_candidates: int = Field(default=20, ge=1, le=100)
+    rerank_top_n: int = Field(default=5, ge=1, le=50)
+    rrf_k: int = Field(default=60, ge=1, le=1000)
+    superseded_penalty: float = Field(default=0.5, ge=0.0, le=1.0)
     min_confidence_score: float = Field(default=0.35, ge=0.0, le=1.0)
 
     @field_validator("jwt_secret_key")
