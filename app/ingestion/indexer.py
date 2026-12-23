@@ -27,40 +27,64 @@ class EmbeddingProvider(Protocol):
 
 
 class BgeEmbeddingProvider:
-    """Sentence-transformers embedding provider for BAAI/bge-small-en-v1.5."""
+    """Embedding provider for BAAI/bge-small-en-v1.5 with transformers fallback."""
 
     def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5") -> None:
         self.model_name = model_name
         self._model = None
+        self._tokenizer = None
+        self._use_transformers_fallback = False
 
-    def _get_model(self):
-        if self._model is None:
+    def _init_backend(self) -> None:
+        if self._model is not None:
+            return
+        try:
             from sentence_transformers import SentenceTransformer
 
             self._model = SentenceTransformer(self.model_name)
-        return self._model
+            self._use_transformers_fallback = False
+        except ImportError:
+            from transformers import AutoModel, AutoTokenizer
+
+            self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
+            self._model = AutoModel.from_pretrained(self.model_name)
+            self._model.eval()
+            self._use_transformers_fallback = True
+
+    def _encode_texts(self, texts: list[str]) -> list[list[float]]:
+        self._init_backend()
+        if not self._use_transformers_fallback:
+            vectors = self._model.encode(
+                texts,
+                normalize_embeddings=True,
+                show_progress_bar=False,
+            )
+            return vectors.tolist()
+
+        import torch
+
+        encoded = self._tokenizer(
+            texts,
+            padding=True,
+            truncation=True,
+            max_length=512,
+            return_tensors="pt",
+        )
+        with torch.no_grad():
+            output = self._model(**encoded)
+            cls_embeddings = output.last_hidden_state[:, 0]
+            normalized = torch.nn.functional.normalize(cls_embeddings, p=2, dim=1)
+        return normalized.cpu().tolist()
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """Encode document chunks into normalized dense vectors."""
         if not texts:
             return []
-        model = self._get_model()
-        vectors = model.encode(
-            texts,
-            normalize_embeddings=True,
-            show_progress_bar=False,
-        )
-        return vectors.tolist()
+        return self._encode_texts(texts)
 
     def embed_query(self, text: str) -> list[float]:
         """Encode a query with the BGE v1.5 retrieval prompt."""
-        model = self._get_model()
-        vector = model.encode(
-            f"{BGE_QUERY_INSTRUCTION}{text}",
-            normalize_embeddings=True,
-            show_progress_bar=False,
-        )
-        return vector.tolist()
+        return self._encode_texts([f"{BGE_QUERY_INSTRUCTION}{text}"])[0]
 
 
 class IngestionSummary(BaseModel):
