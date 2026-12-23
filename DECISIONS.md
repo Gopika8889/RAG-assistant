@@ -43,3 +43,18 @@ This document captures key architectural decisions and trade-offs made increment
 ### 9. Windows Application Control & Dependency Pinning
 - **Decision:** Pin `sqlalchemy>=2.0.30,<2.1.0`, `chromadb==1.5.9`, `sentence-transformers==6.3.0`, `pymupdf==2.2`, `python-docx==1.2.0`, `llama-index-core==0.14.26`, and `tiktoken==0.14.0` in `pyproject.toml`.
 - **Rationale:** Verified all five Phase 2 packages import cleanly without Windows Application Control DLL blocks (unlike SQLAlchemy 2.1's `_cache_key_cy` Cython extension).
+
+
+## Phase 3: RBAC-Enforced Hybrid Retrieval, RRF Fusion, and Reranking
+
+### 10. Pre-Retrieval RBAC Filtering for Both Vector and BM25 Search
+- **Decision:** Enforce `allowed_document_roles(role)` inside ChromaDB `where` filters for vector search and build per-role cached `BM25Okapi` indexes strictly from pre-filtered chunks. `role` has no default value and raises `ValueError` if missing.
+- **Rationale:** Satisfies Security Principle #1 (no post-generation filtering) and guarantees restricted `manager` or `hr_admin` tokens never enter BM25 IDF statistics or candidate sets for an `employee` query.
+
+### 11. Transformers Direct Backend for BGE Embeddings & Cross-Encoder Reranking
+- **Decision:** Implement `BgeReranker` (`BAAI/bge-reranker-base`) directly with `transformers` (`AutoModelForSequenceClassification` + sigmoid) and add a `transformers` (`AutoModel` CLS pooling + L2 norm) fallback inside `BgeEmbeddingProvider`.
+- **Rationale:** Windows Application Control blocked `sklearn.metrics._pairwise_distances_reduction._radius_neighbors._vector_sentinel` when importing `sentence_transformers`. Using `torch` + `transformers` directly avoids `sklearn` completely while producing identical normalized BGE embeddings and calibrated `[0, 1]` cross-encoder scores.
+
+### 12. Superseded Policy Exclusion by Default & Configurable Hybrid Fusion
+- **Decision:** Exclude `is_superseded=true` chunks via ChromaDB `where` filters by default, allow opt-in via `include_superseded=True` with a configurable `superseded_penalty`, and expose `RetrievalMode` (`vector_only`, `bm25_only`, `hybrid`, `hybrid_rerank`) plus `RuleBasedQueryRewriter` behind a `QueryRewriter` protocol.
+- **Rationale:** Prevents outdated policies (e.g., 2023 15-day PTO rules) from overriding current policy answers (2025 20-day PTO rules), while giving Phase 5 ablations a single unified `Retriever` interface.

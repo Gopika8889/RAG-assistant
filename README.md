@@ -53,3 +53,15 @@ An internal HR and IT policy knowledge assistant built incrementally as a produc
 .venv\Scripts\python.exe -m scripts.generate_docs --output data/raw
 .venv\Scripts\python.exe -m scripts.ingest --path data/raw --reset
 ```
+
+## Phase 3 (RBAC Hybrid Retrieval & Reranking)
+- Mandatory pre-retrieval RBAC filtering for ChromaDB vector search (`app/retrieval/vector_store.py`) and per-role isolated BM25 indexes (`app/retrieval/bm25.py`).
+- Configurable Reciprocal Rank Fusion (`app/retrieval/hybrid.py`), `BAAI/bge-reranker-base` cross-encoder reranking (`app/retrieval/reranker.py`), rule-based follow-up `QueryRewriter` (`app/retrieval/query_rewriting.py`), and unified `Retriever` (`app/retrieval/retriever.py`) supporting `vector_only`, `bm25_only`, `hybrid`, and `hybrid_rerank` modes.
+- Manual inspection script: `scripts/try_retrieval.py`.
+
+### Verify Retrieval by Role
+```powershell
+.venv\Scripts\python.exe -m scripts.try_retrieval --role employee --query "What are the L5 salary bands?"
+.venv\Scripts\python.exe -m scripts.try_retrieval --role manager --query "What are the L5 salary bands?"
+.venv\Scripts\python.exe -m scripts.try_retrieval --role hr_admin --query "What are the L5 salary bands?"
+```
