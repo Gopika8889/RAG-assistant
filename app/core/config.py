@@ -31,8 +31,10 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/rag_assistant.db"
 
     llm_provider: Literal["ollama", "watsonx", "mock"] = "ollama"
+    llm_backend: Literal["ollama", "watsonx", "fake"] = "ollama"
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "granite3.2:8b"
+    ollama_model: str = "llama3.2:3b"
+    ollama_timeout_seconds: float = Field(default=60.0, ge=1.0, le=600.0)
     watsonx_api_key: SecretStr | None = None
     watsonx_project_id: str | None = None
     watsonx_url: str = "https://us-south.ml.cloud.ibm.com"
@@ -42,6 +44,9 @@ class Settings(BaseSettings):
     chroma_collection_name: str = "acme_policies"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     reranker_model: str = "BAAI/bge-reranker-base"
+    reranker_sliding_window: bool = True
+    reranker_window_tokens: int = Field(default=450, ge=100, le=500)
+    reranker_window_stride: int = Field(default=250, ge=50, le=450)
     retrieval_top_k: int = Field(default=10, ge=1, le=50)
     rerank_top_k: int = Field(default=4, ge=1, le=20)
     vector_top_k: int = Field(default=20, ge=1, le=100)
@@ -50,7 +55,12 @@ class Settings(BaseSettings):
     rerank_top_n: int = Field(default=5, ge=1, le=50)
     rrf_k: int = Field(default=60, ge=1, le=1000)
     superseded_penalty: float = Field(default=0.5, ge=0.0, le=1.0)
-    min_confidence_score: float = Field(default=0.35, ge=0.0, le=1.0)
+    confidence_threshold: float = Field(default=0.20, ge=0.0, le=1.0)
+    min_confidence_score: float = Field(default=0.20, ge=0.0, le=1.0)
+    injection_risk_threshold: float = Field(default=0.50, ge=0.0, le=1.0)
+    hallucination_method: Literal["nli", "llm_judge", "off"] = "nli"
+    nli_model: str = "cross-encoder/nli-deberta-v3-small"
+    nli_entailment_threshold: float = Field(default=0.50, ge=0.0, le=1.0)
 
     @field_validator("jwt_secret_key")
     @classmethod
