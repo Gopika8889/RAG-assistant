@@ -10,6 +10,10 @@ from app.core.config import Settings, get_settings
 from app.core.security import InvalidTokenError, Role, decode_access_token
 from app.db.models import User
 from app.db.repository import AuditLogRepository, UserRepository
+from app.generation.llm import LLMClient
+from app.guardrails.hallucination import HallucinationChecker
+from app.guardrails.pii import PIIRedactor
+from app.retrieval.retriever import Retriever
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -96,3 +100,29 @@ def require_role(*allowed_roles: Role) -> Callable[[User], User]:
         return current_user
 
     return _role_guard
+
+
+def get_retriever(request: Request) -> Retriever:
+    """Provide the lifespan-initialized Retriever instance."""
+    retriever: Retriever | None = getattr(request.app.state, "retriever", None)
+    if retriever is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Retrieval index is not initialized.",
+        )
+    return retriever
+
+
+def get_llm_client(request: Request) -> LLMClient:
+    """Provide the lifespan-initialized LLMClient instance."""
+    return request.app.state.llm_client
+
+
+def get_pii_redactor(request: Request) -> PIIRedactor:
+    """Provide the lifespan-initialized PIIRedactor instance."""
+    return request.app.state.pii_redactor
+
+
+def get_hallucination_checker(request: Request) -> HallucinationChecker:
+    """Provide the lifespan-initialized HallucinationChecker instance."""
+    return request.app.state.hallucination_checker
