@@ -66,7 +66,13 @@ class Retriever:
         return cls(
             collection=resolved_collection,
             embedder=embedder or BgeEmbeddingProvider(model_name=settings.embedding_model),
-            reranker=reranker or BgeReranker(model_name=settings.reranker_model),
+            reranker=reranker
+            or BgeReranker(
+                model_name=settings.reranker_model,
+                sliding_window=settings.reranker_sliding_window,
+                window_tokens=settings.reranker_window_tokens,
+                window_stride=settings.reranker_window_stride,
+            ),
             rewriter=rewriter or RuleBasedQueryRewriter(),
             vector_top_k=settings.vector_top_k,
             bm25_top_k=settings.bm25_top_k,
