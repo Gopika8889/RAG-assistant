@@ -58,3 +58,22 @@ This document captures key architectural decisions and trade-offs made increment
 ### 12. Superseded Policy Exclusion by Default & Configurable Hybrid Fusion
 - **Decision:** Exclude `is_superseded=true` chunks via ChromaDB `where` filters by default, allow opt-in via `include_superseded=True` with a configurable `superseded_penalty`, and expose `RetrievalMode` (`vector_only`, `bm25_only`, `hybrid`, `hybrid_rerank`) plus `RuleBasedQueryRewriter` behind a `QueryRewriter` protocol.
 - **Rationale:** Prevents outdated policies (e.g., 2023 15-day PTO rules) from overriding current policy answers (2025 20-day PTO rules), while giving Phase 5 ablations a single unified `Retriever` interface.
+
+
+## Phase 4: LLM Generation, Citations, Guardrails, and `/ask` + `/admin` APIs
+
+### 13. Provider-Agnostic LLM Interface (`OllamaClient`, `WatsonxClient`, `FakeLLMClient`)
+- **Decision:** Define a minimal `LLMClient` protocol (`generate(system, user, temperature, max_tokens) -> str`) selected via `Settings.llm_backend` (`ollama | watsonx | fake`). `WatsonxClient` imports `ibm_watsonx_ai` lazily; `OllamaClient` maps connection/timeout errors to `LLMBackendError` -> HTTP `503`.
+- **Rationale:** Enables offline unit testing and demos with `FakeLLMClient`, local inference with Ollama (`llama3.2:3b`), and IBM cloud inference via `watsonx.ai` without coupling business logic to any vendor SDK.
+
+### 14. Sliding-Window Reranker Calibration (`CONFIDENCE_THRESHOLD=0.20`)
+- **Decision:** Add overlapping 450-token sliding windows (`stride=250`, taking `max` score per chunk) to `BgeReranker` (`reranker_sliding_window=True`), and set `CONFIDENCE_THRESHOLD=0.20`.
+- **Rationale:** Without windowing, `BAAI/bge-reranker-base`'s 512-token limit clipped tables in 500–795 `cl100k_base` chunks (`ACME-HR-EXP-001` scored `0.0028`, `ACME-HRADMIN-SAL-2026` scored `0.0334`). With windowing, the 5 answerable calibration queries scored `0.3993–0.9938` while all 5 unanswerable/out-of-role queries scored `0.0003–0.0130`, giving a clean 30x gap centered around `0.20`.
+
+### 15. Dual-Backend PII Redactor (`PresidioPIIRedactor` + Regex/`phonenumbers` Fallback)
+- **Decision:** Implement `PIIRedactor` with `PresidioPIIRedactor` (`AnalyzerEngine` + `AnonymizerEngine` + custom `EMP-\d{4,8}` recognizer) used when `presidio_analyzer`/`spacy` imports cleanly (Docker/Linux), and `RegexPhonenumbersPIIRedactor` (regex + `phonenumbers` + `AnonymizerEngine`) on Windows when Application Control blocks `thinc.backends.numpy_ops`. Both plug into `set_log_redactor()` at startup.
+- **Limitation:** The regex + `phonenumbers` fallback detects structured PII (`EMPLOYEE_ID`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `US_SSN`, Luhn-valid `CREDIT_CARD`, `IP_ADDRESS`, `AUTH_TOKEN`) but does **not** detect free-text person names (`PERSON`) via NER.
+
+### 16. Defense-in-Depth Guardrail Pipeline & Audit Extensions
+- **Decision:** Enforce `/ask` order: JWT auth (role strictly from DB user, never request body) → PII redaction → direct injection scan → LLM query rewrite → RBAC hybrid retrieval → indirect injection chunk neutralization/drop → confidence gate (before LLM) → hardened generation → output safety scan → NLI/LLM-judge hallucination check (1 strict retry, then refuse) → citation validation → output PII redaction → `AuditLog` persistence.
+- **Rationale:** Every layer fails closed, raw PII never enters logs or SQLite, and `/admin/audit` + `/admin/stats` give `hr_admin` full operational visibility.

@@ -65,3 +65,29 @@ An internal HR and IT policy knowledge assistant built incrementally as a produc
 .venv\Scripts\python.exe -m scripts.try_retrieval --role manager --query "What are the L5 salary bands?"
 .venv\Scripts\python.exe -m scripts.try_retrieval --role hr_admin --query "What are the L5 salary bands?"
 ```
+
+## Phase 4 (LLM Generation, Guardrails, `/ask` & `/admin`)
+- Provider-agnostic LLM clients (`app/generation/llm.py`: Ollama, lazy watsonx.ai, Fake), hardened untrusted-data prompts (`app/generation/prompts.py`), citation validator (`app/generation/citations.py`), and LLM query rewriter with rule-based fallback (`app/generation/rewriter.py`).
+- Guardrails (`app/guardrails/`):
+  - `pii.py`: `PIIRedactor` with Presidio `AnalyzerEngine` (when `spacy` imports cleanly, e.g. Linux/Docker) and a Windows-WDAC-safe regex + `phonenumbers` + `AnonymizerEngine` fallback (note: fallback covers structured PII and `EMP-xxxxx` IDs, not NER-based person names). Plugged into JSON log redaction at startup.
+  - `injection.py`: Input risk scorer, indirect chunk directive neutralizer/filter, and output leak/role-violation check.
+  - `hallucination.py`: Configurable `nli` (`cross-encoder/nli-deberta-v3-small` via `transformers`), `llm_judge`, or `off`, with one strict regeneration retry before refusal.
+  - `refusal.py`: Confidence gate (`CONFIDENCE_THRESHOLD=0.20`, calibrated from windowed reranker scores) refusing before LLM invocation.
+- Protected endpoints: `POST /ask` (`app/api/ask.py`) and `GET /admin/audit` + `GET /admin/stats` (`app/api/admin.py`, `hr_admin` only).
+
+### Local Ollama Setup (Optional for Live LLM)
+```powershell
+# Install Ollama from https://ollama.com/download/windows, then pull the model:
+ollama serve
+ollama pull llama3.2:3b
+```
+
+### Run & Verify Phase 4 (PowerShell)
+```powershell
+.venv\Scripts\python.exe -m ruff check .
+.venv\Scripts\python.exe -m pytest -v
+$env:HF_HUB_OFFLINE="1"
+.venv\Scripts\python.exe -m scripts.try_ask --backend fake
+# Or once Ollama is running:
+.venv\Scripts\python.exe -m scripts.try_ask --backend ollama
+```
