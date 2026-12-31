@@ -4,16 +4,23 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 
+from app.api.admin import router as admin_router
+from app.api.ask import router as ask_router
 from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.core.config import Settings, get_settings
 from app.core.dependencies import get_app_settings
 from app.core.logging import configure_logging, get_logger, request_id_ctx
 from app.db.session import create_db_engine, create_session_factory, init_db
+from app.generation.llm import build_llm_client
+from app.guardrails.hallucination import build_hallucination_checker
+from app.guardrails.pii import build_pii_redactor, install_log_pii_redactor
+from app.retrieval.retriever import Retriever
 
 logger = get_logger(__name__)
 
@@ -29,9 +36,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncGenerator[None, None]:
         init_db(engine)
+
+        pii_redactor = build_pii_redactor()
+        if resolved_settings.app_env != "test":
+            install_log_pii_redactor(pii_redactor)
+        llm_client = build_llm_client(resolved_settings)
+        hallucination_checker = build_hallucination_checker(
+            resolved_settings.hallucination_method,
+            llm_client=llm_client,
+            nli_model=resolved_settings.nli_model,
+            nli_threshold=resolved_settings.nli_entailment_threshold,
+        )
+
+        retriever = None
+        chroma_dir = Path(resolved_settings.chroma_persist_dir)
+        if resolved_settings.app_env != "test" and chroma_dir.exists():
+            try:
+                retriever = Retriever.from_settings(resolved_settings)
+            except Exception as exc:
+                logger.warning(
+                    "Could not initialize ChromaDB retriever at startup",
+                    extra={"extra_fields": {"error": str(exc)}},
+                )
+
+        app_instance.state.pii_redactor = pii_redactor
+        app_instance.state.llm_client = llm_client
+        app_instance.state.hallucination_checker = hallucination_checker
+        app_instance.state.retriever = retriever
+
         logger.info(
             "Application startup complete",
-            extra={"extra_fields": {"environment": resolved_settings.app_env}},
+            extra={
+                "extra_fields": {
+                    "environment": resolved_settings.app_env,
+                    "pii_backend": pii_redactor.backend_name,
+                    "llm_backend": resolved_settings.llm_backend,
+                    "retriever_ready": retriever is not None,
+                }
+            },
         )
         yield
         engine.dispose()
@@ -88,5 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(ask_router)
+    app.include_router(admin_router)
 
     return app
