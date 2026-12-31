@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import Base
@@ -33,6 +33,25 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
+def _ensure_audit_log_columns(engine: Engine) -> None:
+    """Add Phase 4 audit columns if upgrading an existing SQLite audit_logs table."""
+    if engine.dialect.name != "sqlite":
+        return
+    expected_columns = {
+        "retrieved_doc_ids_json": "TEXT",
+        "guardrails_triggered_json": "TEXT",
+        "support_score": "FLOAT",
+        "refused": "BOOLEAN NOT NULL DEFAULT 0",
+    }
+    with engine.begin() as conn:
+        rows = conn.execute(text("PRAGMA table_info(audit_logs)")).fetchall()
+        existing = {row[1] for row in rows}
+        for col_name, col_ddl in expected_columns.items():
+            if col_name not in existing:
+                conn.execute(text(f"ALTER TABLE audit_logs ADD COLUMN {col_name} {col_ddl}"))
+
+
 def init_db(engine: Engine) -> None:
-    """Create all database tables if they do not exist."""
+    """Create all database tables if they do not exist and ensure Phase 4 columns."""
     Base.metadata.create_all(bind=engine)
+    _ensure_audit_log_columns(engine)
